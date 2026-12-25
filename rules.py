@@ -50,6 +50,38 @@ def new_game(data):
                 debts=[], pending={}, log=[], revision=0)
 
 
+def add_player(game, name):
+    players = game['players']
+    require(sum(not player['out'] for player in players.values()) < 6,
+            'A game can have at most six active players.')
+    name = label(name, 22)
+    require(name.casefold() not in {player['name'].casefold() for player in players.values()},
+            'Use a different player name.')
+    seat = str(max((int(seat) for seat in players), default=0) + 1)
+    players[seat] = dict(name=name, cash=game['rules']['start'], out=False)
+    return seat
+
+
+def remove_player(game, seat):
+    players = game['players']
+    require(isinstance(seat, str) and seat in players and not players[seat]['out'],
+            'Choose an active player.')
+    require(sum(not player['out'] for player in players.values()) > 1,
+            'Keep at least one active player.')
+    name = players[seat]['name']
+    post(game, dict(kind='bankrupt', seat=seat, title=name + ' · Removed from game',
+                    note='Resolve the player’s physical assets at the table.',
+                    payments=[], compulsory=True, review=False), BANK, True)
+    players[seat]['removed'] = True
+    if game['host'] == seat:
+        game['host'] = ''
+    game['pending'] = {
+        code: request for code, request in game['pending'].items()
+        if request['actor'] != seat and not any(
+            seat in payment[:2] for payment in request['plan']['payments'])
+    }
+
+
 def quote(game, action):
     """Calculate the cash effect without changing a balance."""
     players, rules = game['players'], game['rules']
@@ -179,7 +211,7 @@ def post(game, plan, actor, approved=False):
     players, debts = game['players'], game['debts']
     receipt = dict(plan, id=token_hex(8), actor=actor, approved=approved,
                    time=datetime.now(timezone.utc).isoformat(timespec='seconds'), settled=[])
-    game['undo'] = {key: deepcopy(game[key]) for key in ('players', 'debts')}
+    game['undo'] = {key: deepcopy(game[key]) for key in ('players', 'debts', 'host')}
     game['log'].append(receipt)
     if plan['kind'] == 'bankrupt':
         seat = plan['seat']

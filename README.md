@@ -17,6 +17,12 @@ Table Bank replaces paper money in a physical game of Monopoly. One laptop runs 
 3. Share the full player address shown there, including the port. Each player opens it on their own device with Tailscale connected. The app uses a Tailscale Serve HTTPS address when it finds a matching route. Otherwise it uses the banker’s Tailscale IPv4 address and port 8766.
 4. Give each player their own eight-digit code privately. Each code works once. Refresh the same browser to return to the wallet. **Replace code** disconnects the old browser and creates a fresh code.
 
+## Managing players during a game
+
+On the banker screen, use **+ Add player** in the Players section to add someone to the current game. They start with the edition’s normal starting balance. Open **Invite players** to give them their one-use code. A game can have up to six active players; player names must be unique.
+
+Choose **Remove** next to an active player to disconnect their phone and mark them out of the game. Their name and past activity remain in the ledger. Their debts are handled like bankruptcy: debts they owe are cleared, and debts owed to them go to the bank. Resolve their physical assets at the table. At least one active player must remain. Removal can be undone while it is the latest activity entry; use **Invite players → Replace code** afterward if the player needs to reconnect.
+
 **Try a payment.** In Strict mode, have a player select **Cards → Community Chest → Beauty contest · second prize** and send the claim. The banker checks the physical card and selects **Approve**. On the UK board the player’s balance rises from £1,500 to £1,510.
 
 ## At the table

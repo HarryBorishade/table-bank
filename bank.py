@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from rules import BANK, handle, new_game, require
+from rules import BANK, add_player, handle, new_game, remove_player, require
 
 ROOT = Path(__file__).resolve().parent
 TAILNET = ipaddress.ip_network('100.64.0.0/10')
@@ -119,7 +119,20 @@ def transact(db, banker, session, data, address):
         if duplicate:
             result['message'] = 'Already received'
         else:
-            if op == 'pair':
+            if op in ('add_player', 'remove_player'):
+                require(banker and game and data.get('game') == game_id,
+                        'Only the banker can manage players in the current game.')
+                if op == 'add_player':
+                    seat = add_player(game, data.get('name'))
+                    pair(db, game_id, seat)
+                    result['message'] = 'Player added. Share their code from Invite players.'
+                else:
+                    seat = data.get('seat')
+                    remove_player(game, seat)
+                    db.execute('UPDATE seats SET code=NULL, session=NULL WHERE game=? AND seat=?',
+                               (game_id, seat))
+                    result['message'] = 'Player removed from the game.'
+            elif op == 'pair':
                 require(banker and data.get('seat') in game['players'], 'Choose a seat on the banker laptop.')
                 pair(db, game_id, data['seat'])
                 result['message'] = 'New code ready'

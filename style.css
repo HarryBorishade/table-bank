@@ -120,6 +120,7 @@ main { padding: 2.3rem 0 4rem; }
 .a5 { background: #ffdf51; }
 .a6 { background: #f45b53; }
 .who, .cash { display: grid; overflow-wrap: anywhere; }
+.person .remove-player { justify-self: start; min-height: 0; padding: .1rem 0; font-size: .78rem; color: #962d2d; }
 .cash { margin-left: auto; text-align: right; font: 800 1.1rem var(--display); letter-spacing: -.025em; }
 .cash small, .debts h2 { color: #962d2d; }
 .ledger { grid-column: 1 / -1; display: grid; gap: 1rem; }

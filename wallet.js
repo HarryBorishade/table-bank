@@ -157,11 +157,19 @@ function render() {
   const review = challenges.map(r => `<article><small>Challenged by ${fullName(r.challenge.by)}</small>
     ${details(r)}<p>${escape(r.challenge.reason)}</p>${state.banker ? `<div class="buttons">
     ${button('uphold', 'Keep reward', 'outline', r.id)}${button('reverse', 'Reverse reward', 'danger', r.id)}</div>` : ''}</article>`).join('');
-  const roster = Object.entries(game.players).map(([id, p]) => `<div class="person">
-    <span class="avatar a${id}">${escape(p.name[0].toUpperCase())}</span>
-    <div class="who"><b>${fullName(id)}</b><small>${p.out ? 'Bankrupt' : id === me ? 'You' : id === game.host ? 'Banker' : ''}</small></div>
-    <div class="cash"><b>${money(p.cash)}</b>${totalDebt(id) ? '<small>Owes ' + money(totalDebt(id)) + '</small>' : ''}</div>
-    </div>`).join('');
+  const activePlayers = seats();
+  const roster = Object.entries(game.players).map(([id, p]) => {
+    const remove = state.banker && !p.out && activePlayers.length > 1 ?
+      button('removePlayer', 'Remove', 'plain remove-player', id) : '';
+    const status = p.out ? p.removed ? 'Removed from game' : 'Bankrupt' :
+      id === me ? 'You' : id === game.host ? 'Banker' : '';
+    return `<div class="person">
+      <span class="avatar a${id}">${escape(p.name[0].toUpperCase())}</span>
+      <div class="who"><b>${fullName(id)}</b><small>${status}</small>
+        ${remove}</div>
+      <div class="cash"><b>${money(p.cash)}</b>${totalDebt(id) ? '<small>Owes ' + money(totalDebt(id)) + '</small>' : ''}</div>
+      </div>`;
+  }).join('');
   const bills = game.debts.map(d => `<article>
     <b>${escape(d.title)}</b><div class="line"><span>${fullName(d.from)} → ${fullName(d.to)}</span><b>${money(d.amount)}</b></div>
     ${state.banker && inPlay ? button('bankrupt', 'Declare bankruptcy', 'plain', d.from) : ''}</article>`).join('');
@@ -188,7 +196,8 @@ function render() {
         ${button('bank','<i class="mark" aria-hidden="true"><i></i></i>Bank')}${button('cards','<i class="deck-icon" aria-hidden="true">?</i>Cards')}
       </div>` : `<p>${inPlay ? 'Your seat is out of the game.' : fullName(seats()[0][0]) + ' wins the game.'}</p>`}
     </section>
-    <section class="panel roster"><div class="section-title"><h2>Players</h2><small>${seats().length} active</small></div>
+    <section class="panel roster"><div class="section-title"><h2>Players</h2><small>${activePlayers.length} active</small>
+      ${state.banker && activePlayers.length < 6 ? button('addPlayer', '+ Add player', 'outline') : ''}</div>
       ${roster}</section>
     <div class="ledger">
       ${waiting || review ? `<section class="panel inbox"><h2>Awaiting review</h2>${waiting}${review}</section>` : ''}
@@ -289,12 +298,18 @@ function cards() {
 
 function invite() {
   const address = state.address;
-  const codes = Object.keys(game.players).map(id => `<div class="line">
+  const codes = Object.entries(game.players).filter(([, player]) => !player.out).map(([id]) => `<div class="line">
     <b>${fullName(id)}</b>${state.codes[id] ? '<code>' + state.codes[id] + '</code>' :
       button('pair','Replace code','outline',id)}</div>`).join('');
   dialog('Invite players', `<p>Connect each phone to this laptop through Tailscale. Open the address below in a browser.</p>
     <div class="address">${address || 'Connect Tailscale and restart the bank.'}</div>
     <p>Give each player their own one-use code. Replacing a code disconnects that seat’s previous phone.</p>${codes}`);
+}
+
+function addPlayer() {
+  dialog('Add player', `<p>They start with ${money(game.rules.start)}. Their one-use code will appear under Invite players.</p>
+    <form id="addPlayer"><label>Player name<input name="name" maxlength="22" required></label>
+      <button class="primary wide">Add player</button></form>`);
 }
 
 document.addEventListener('click', event => {
@@ -313,6 +328,12 @@ document.addEventListener('click', event => {
       button('setup','Set up new game','primary wide'));
   } else if (action === 'setup') dialog('New game', setup());
   else if (action === 'invite') invite();
+  else if (action === 'addPlayer') addPlayer();
+  else if (action === 'removePlayer') {
+    const player = game.players[id];
+    dialog(`Remove ${player.name}?`, `<p>They will be marked out, their phone session and unused code disabled, and their debts handled like bankruptcy. Past activity stays in the ledger; resolve physical assets at the table.</p>
+      ${button('confirmRemove','Remove player','danger wide',id)}`);
+  } else if (action === 'confirmRemove') request({op:'remove_player', seat:id});
   else if (action === 'cards' || action === 'deck') {
     if (action === 'deck') deck = id;
     cards();
@@ -358,7 +379,8 @@ document.addEventListener('submit', event => {
   for (const node of form.querySelectorAll('input[type=number]')) data[node.name] = node.valueAsNumber;
   if (form.id === 'setup') {
     request({...data, op:'new', names:fields.getAll('player'), host:data.playing ? '1' : ''});
-  } else if (form.id === 'join') request({op:'join', code:data.code});
+  } else if (form.id === 'addPlayer') request({op:'add_player', name:data.name});
+  else if (form.id === 'join') request({op:'join', code:data.code});
   else if (form.id === 'challenge') request({op:'challenge', id:form.dataset.id, reason:data.reason});
   else {
     if (data.source) data.source = Number(data.source);
