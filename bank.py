@@ -1,18 +1,22 @@
 """Run the banker on loopback and the player wallets on the Tailscale address."""
 
 import argparse
+import csv
 import ipaddress
 import json
 import os
 import secrets
 import socket
 import sqlite3
+import subprocess
 import threading
+import time
 import webbrowser
 from contextlib import closing
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from rules import BANK, handle, new_game, require
 
@@ -20,6 +24,52 @@ ROOT = Path(__file__).resolve().parent
 TAILNET = ipaddress.ip_network('100.64.0.0/10')
 FILES = {'/': ('index.html', 'text/html'), '/wallet.js': ('wallet.js', 'text/javascript'),
          '/style.css': ('style.css', 'text/css'), '/banknote.jpg': ('banknote.jpg', 'image/jpeg')}
+
+
+def serve_url(port, cli=None):
+    """Find a tailnet-only HTTPS route for the player port."""
+    cli = cli or ['tailscale']
+    try:
+        status = json.loads(subprocess.check_output(
+            [*cli, 'serve', 'status', '--json'], stderr=subprocess.DEVNULL, timeout=3))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    target = f'http://127.0.0.1:{port}'
+    for host, site in status.get('Web', {}).items():
+        handler = site.get('Handlers', {}).get('/', {})
+        listener = status.get('TCP', {}).get(host.rsplit(':', 1)[-1], {})
+        if (handler.get('Proxy') == target and listener.get('HTTPS')
+                and not status.get('AllowFunnel', {}).get(host)):
+            return 'https://' + host.removesuffix(':443')
+    return None
+
+
+def dedicated_url(port, directory):
+    """Reconnect a previously paired Windows node using its own state and pipe."""
+    install = Path(os.environ['ProgramFiles']) / 'Tailscale'
+    identity = subprocess.check_output(['whoami', '/user', '/fo', 'csv', '/nh'], text=True)
+    sid = next(csv.reader([identity.strip()]))[1]
+    pipe = fr'\\.\pipe\tailscale-{sid}'
+    cli = [str(install / 'tailscale.exe'), '--socket=' + pipe]
+    address = serve_url(port, cli)
+    if address:
+        return address
+    # Windows named pipes are not regular files. Use the CLI to check the daemon.
+    try:
+        running = subprocess.run([*cli, 'status', '--json'], capture_output=True, timeout=3)
+    except subprocess.TimeoutExpired:
+        running = None
+    if running is None or running.returncode:
+        subprocess.Popen([str(install / 'tailscaled.exe'), '--windows-mode=dev',
+                          '--tun=userspace-networking', '--port=0', '--statedir=' + str(directory)],
+                         creationflags=subprocess.CREATE_NO_WINDOW, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    for _ in range(20):
+        time.sleep(.25)
+        address = serve_url(port, cli)
+        if address:
+            return address
+    raise SystemExit('The dedicated Table Bank node is unavailable. Check its Tailscale Serve route.')
 
 
 def pair(db, game, seat):
@@ -102,7 +152,8 @@ class WalletHTTP(BaseHTTPRequestHandler):
         self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; "
                                                   "base-uri 'none'; form-action 'self'")
         if cookie:
-            self.send_header('Set-Cookie', f'wallet={cookie}; Path=/; HttpOnly; SameSite=Strict')
+            secure = '; Secure' if self.server.origin.startswith('https://') else ''
+            self.send_header('Set-Cookie', f'wallet={cookie}; Path=/; HttpOnly; SameSite=Strict{secure}')
         self.end_headers()
         self.wfile.write(body)
 
@@ -114,12 +165,11 @@ class WalletHTTP(BaseHTTPRequestHandler):
 
     def serve(self, post):
         self.connection.settimeout(8)
-        host, port = self.server.server_address
-        banker = host == '127.0.0.1'
-        origin = f'http://{host}:{port}'
+        banker = self.server.banker
+        origin = self.server.origin
         try:
-            require(self.headers.get('Host') == f'{host}:{port}', 'Use the address shown by the banker.')
-            if not banker:
+            require(self.headers.get('Host') == urlsplit(origin).netloc, 'Use the address shown by the banker.')
+            if not banker and origin.startswith('http://'):
                 require(ipaddress.ip_address(self.client_address[0]) in TAILNET, 'Connect through Tailscale.')
             if not post and self.path in FILES:
                 file, content_type = FILES[self.path]
@@ -151,7 +201,9 @@ class WalletHTTP(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--address', help='Override the laptop Tailscale IPv4 address')
+    connection = parser.add_mutually_exclusive_group()
+    connection.add_argument('--address', help='Use the laptop Tailscale IPv4 address directly')
+    connection.add_argument('--serve-url', help='Use an existing Tailscale Serve HTTPS player URL')
     parser.add_argument('--port', type=int, default=8765, help='Banker port. Players use the next port.')
     parser.add_argument('--db', type=Path, default=Path(os.getenv('LOCALAPPDATA', Path.home())) / 'TableBank' / 'bank.sqlite')
     parser.add_argument('--no-browser', action='store_true')
@@ -164,16 +216,36 @@ def main():
                                               PRIMARY KEY (game, seat), UNIQUE (game, code));
             CREATE TABLE IF NOT EXISTS requests (game TEXT, actor TEXT, id TEXT, PRIMARY KEY (game, actor, id));
         ''')
-    addresses = socket.gethostbyname_ex(socket.gethostname())[2]
-    tail = args.address or next((ip for ip in addresses if ipaddress.ip_address(ip) in TAILNET), None)
+    player_port = args.port + 1
+    directory = Path(os.getenv('LOCALAPPDATA', Path.home())) / 'TableBank' / 'Network'
+    proxy = args.serve_url
+    if not proxy and not args.address:
+        if os.name == 'nt' and (directory / 'tailscaled.state').is_file():
+            proxy = dedicated_url(player_port, directory)
+        else:
+            proxy = serve_url(player_port)
+    if proxy:
+        url = urlsplit(proxy)
+        require(url.scheme == 'https' and url.hostname and url.hostname.endswith('.ts.net')
+                and not url.username and not url.password and not url.query and not url.fragment
+                and url.path in ('', '/'), 'Use the HTTPS root URL reported by Tailscale Serve.')
+        bind = '127.0.0.1'
+        player_address = 'https://' + url.netloc
+    else:
+        addresses = socket.gethostbyname_ex(socket.gethostname())[2]
+        bind = args.address or next((ip for ip in addresses if ipaddress.ip_address(ip) in TAILNET), None)
+        if bind:
+            require(ipaddress.ip_address(bind) in TAILNET, 'Use the Tailscale IPv4 address.')
+        player_address = f'http://{bind}:{player_port}' if bind else None
     local = f'http://127.0.0.1:{args.port}'
-    player_address = None
     with ThreadingHTTPServer(('127.0.0.1', args.port), WalletHTTP) as bank:
         bank.database = args.db
-        if tail:
-            require(ipaddress.ip_address(tail) in TAILNET, 'Use the Tailscale IPv4 address.')
-            phones = ThreadingHTTPServer((tail, args.port + 1), WalletHTTP)
-            player_address = f'http://{tail}:{args.port + 1}'
+        bank.banker = True
+        bank.origin = local
+        if bind:
+            phones = ThreadingHTTPServer((bind, player_port), WalletHTTP)
+            phones.banker = False
+            phones.origin = player_address
             phones.database = args.db
             phones.player_address = player_address
             threading.Thread(target=phones.serve_forever, daemon=True).start()
@@ -186,7 +258,7 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
-            if tail:
+            if bind:
                 phones.shutdown()
                 phones.server_close()
 
