@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Table Bank</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/wallet.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i></span><span>Table Bank</span></div>
+      <div id="status" role="status">Connecting…</div>
+      <nav id="tools"></nav>
+    </div>
+  </header>
+  <main id="main"></main>
+  <dialog id="popup">
+    <div class="dialog-head">
+      <h2 id="heading"></h2>
+      <button aria-label="Close" id="close" class="close">×</button>
+    </div>
+    <div id="content"></div>
+    <div id="error" role="alert"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>
