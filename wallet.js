@@ -156,7 +156,7 @@ function render() {
     ${state.banker || actor === me ? button('decline', state.banker ? 'Decline' : 'Withdraw', 'outline', id) : ''}</div></article>`).join('');
   const review = challenges.map(r => `<article><small>Challenged by ${fullName(r.challenge.by)}</small>
     ${details(r)}<p>${escape(r.challenge.reason)}</p>${state.banker ? `<div class="buttons">
-    ${button('uphold', 'Keep reward', 'outline', r.id)}${button('reverse', 'Reverse reward', 'danger', r.id)}</div>` : ''}</article>`).join('');
+    ${button('uphold', 'Keep claim', 'outline', r.id)}${button('reverse', 'Overturn claim', 'danger', r.id)}</div>` : ''}</article>`).join('');
   const activePlayers = seats();
   const roster = Object.entries(game.players).map(([id, p]) => {
     const remove = state.banker && !p.out && activePlayers.length > 1 ?
@@ -175,10 +175,14 @@ function render() {
     ${state.banker && inPlay ? button('bankrupt', 'Declare bankruptcy', 'plain', d.from) : ''}</article>`).join('');
   const history = game.log.slice().reverse().map(r => {
     const reward = game.mode === 'house' && !r.approved && r.payments[0]?.[0] === '0' && !r.undone;
-    const flag = reward && !r.challenge && !r.decision && r.actor !== state.actor &&
+    const cardClaim = game.mode === 'house' && r.kind === 'card' &&
+      r.seat !== state.actor && r.actor !== state.actor;
+    const bankReward = reward && r.kind === 'bank' && r.actor !== state.actor;
+    const flag = (cardClaim || bankReward) && !r.challenge && !r.decision &&
       !game.players[r.seat].out && (state.banker || !game.players[me].out);
     const status = r.undone ? 'Undone' : r.decision === 'reverse' ? 'Reversed' : r.decision === 'uphold' ? 'Upheld'
-      : r.challenge ? 'Challenged' : reward ? 'Claimed' : r.approved ? 'Banker approved' : 'Posted';
+      : r.challenge ? 'Challenged' : r.kind === 'reversal' ? 'Reversal'
+        : reward ? 'Claimed' : r.approved ? 'Banker approved' : 'Posted';
     return `<article class="entry ${r.undone ? 'undone' : ''}">
       <div class="entry-label"><small>${new Date(r.time).toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit'})}
         · ${fullName(r.actor)}</small><small>${status}</small></div>${details(r)}
@@ -344,14 +348,17 @@ document.addEventListener('click', event => {
   else if (action === 'submit') request(preview);
   else if (action === 'pair') request({op:action, seat:id});
   else if (action === 'challenge') {
-    dialog('Challenge reward',`<form id="challenge" data-id="${id}"><label>What happened?
-      <input name="reason" maxlength="80" required></label><button class="primary wide">Send to banker</button></form>`);
+    const receipt = game.log.find(r => r.id === id);
+    dialog(receipt.kind === 'card' ? 'Challenge card claim' : 'Challenge reward',
+      `<form id="challenge" data-id="${id}"><p>The banker will check the physical card and decide whether to keep or overturn the claim.</p>
+        <label>What happened?<input name="reason" maxlength="80" required></label>
+        <button class="primary wide">Send to banker</button></form>`);
   } else if (action === 'undo' || action === 'reverse') {
     const receipt = game.log.find(r => r.id === id);
-    dialog(action === 'undo' ? 'Undo last entry?' : 'Reverse reward?', `<div class="summary">${details(receipt)}</div>
+    dialog(action === 'undo' ? 'Undo last entry?' : 'Overturn claim?', `<div class="summary">${details(receipt)}</div>
       <p>${action === 'undo' ? 'Restore the balances and bills from before this entry.' :
-        'The bank takes back the reward. Any shortfall becomes an unpaid bill.'}</p>
-      ${button('confirm', action === 'undo' ? 'Undo entry' : 'Reverse reward', 'danger wide', id)}`);
+        'Reverse the amounts already paid and cancel any unpaid debt created by this claim. If money has been spent, affected players may owe the reversal.'}</p>
+      ${button('confirm', action === 'undo' ? 'Undo entry' : 'Overturn claim', 'danger wide', id)}`);
     $('#content [data-do="confirm"]').dataset.op = action;
   } else if (action === 'confirm') request({op:target.dataset.op, id});
   else if (['approve','decline','uphold'].includes(action)) request({op:action, id});

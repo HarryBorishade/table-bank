@@ -38,7 +38,7 @@ Choose **Remove** next to an active player to disconnect their phone and mark th
 
 **Strict** requires banker approval for every phone entry. The banker reviews and confirms entries made on the laptop directly. Check the physical card, dice or deed before approving. The app cannot observe a roll or detect an unreported landing.
 
-**House rules** posts ordinary transfers and fixed rewards immediately. A repeated claim of the same reward within one minute goes to the banker. A player can challenge another player’s unreviewed reward in Activity. The banker can keep the reward or reverse it. If the money has been spent, the shortfall becomes an unpaid bill. Requests to charge another player, birthday collections and amounts based on deeds still require the banker.
+**House rules** posts ordinary transfers and fixed rewards immediately. A repeated claim of the same reward within one minute goes to the banker. In Activity, another player can challenge any card claim recorded for a player, including claims the banker approved. Players can also challenge another player’s unreviewed bank reward. The banker checks the physical card and decides whether to keep or overturn the claim. Overturning reverses amounts already paid and cancels unpaid debt from the claim; if the money has been spent, affected players may owe the reversal. This can discourage cheating, but cannot verify that a physical card was actually drawn. Requests to charge another player, birthday collections and amounts based on deeds still require the banker.
 
 ## Saving and privacy
 

@@ -263,6 +263,34 @@ def post(game, plan, actor, approved=False):
     return 'Recorded'
 
 
+def reverse_claim(game, receipt):
+    """Reverse cash already paid for a challenged claim and cancel its remaining debt."""
+    code = receipt['id']
+    unpaid = {}
+    for debt in game['debts']:
+        if debt['id'] == code:
+            pair = debt['from'], debt['to']
+            unpaid[pair] = unpaid.get(pair, 0) + debt['amount']
+    payments = []
+    for source, destination, amount in receipt['payments']:
+        pair = source, destination
+        still_owed = min(amount, unpaid.get(pair, 0))
+        unpaid[pair] = unpaid.get(pair, 0) - still_owed
+        paid = amount - still_owed
+        if paid:
+            payments.append([destination, source, paid])
+
+    previous_debts = deepcopy(game['debts'])
+    game['debts'][:] = [debt for debt in game['debts'] if debt['id'] != code]
+    reversal = dict(kind='reversal', title='Reversal · ' + receipt['title'],
+                    seat=receipt['seat'], review=False,
+                    note='Banker overturned the disputed claim.', payments=payments,
+                    compulsory=True, original=code)
+    post(game, reversal, BANK, True)
+    game['undo']['debts'] = previous_debts
+    return 'Claim overturned'
+
+
 def handle(game, actor, data):
     """The local banker is seat zero. A phone can act only for its paired seat."""
     op = data.get('op')
@@ -324,20 +352,18 @@ def handle(game, actor, data):
     receipt = next((r for r in game['log'] if r['id'] == code), None)
     require(receipt and not receipt.get('undone'), 'Choose an active receipt.')
     if op == 'challenge':
-        require(game['mode'] == 'house' and receipt['actor'] not in (BANK, actor)
-                and not receipt['approved'] and not receipt.get('challenge') and not receipt.get('decision')
-                and receipt['kind'] in ('bank', 'card') and receipt['payments']
-                and receipt['payments'][0][0] == BANK and not game['players'][receipt['seat']]['out'],
-                'Only an unreviewed reward from another player can be challenged.')
+        card_claim = (receipt['kind'] == 'card' and receipt['seat'] != actor
+                      and receipt['actor'] != actor)
+        bank_reward = (receipt['kind'] == 'bank' and not receipt['approved'] and receipt['payments']
+                       and receipt['payments'][0][0] == BANK and receipt['actor'] not in (BANK, actor))
+        require(game['mode'] == 'house' and not receipt.get('challenge') and not receipt.get('decision')
+                and (card_claim or bank_reward) and not game['players'][receipt['seat']]['out'],
+                'Only another player’s card claim or unreviewed bank reward can be challenged.')
         receipt['challenge'] = dict(by=actor, reason=label(data.get('reason')))
         return 'Challenge sent to the banker'
     require(banker and op in ('uphold', 'reverse') and receipt.get('challenge'), 'Choose an open challenge.')
     receipt['decision'] = op
     if op == 'uphold':
-        return 'Reward upheld'
-    _, seat, amount = receipt['payments'][0]
-    require(not game['players'][seat]['out'], 'This player has left the game.')
-    reversal = dict(kind='reversal', title='Reversal · ' + receipt['title'], seat=seat, review=False,
-                    note='Banker removed the disputed reward.', payments=[[seat, BANK, amount]],
-                    compulsory=True, original=code)
-    return post(game, reversal, BANK, True)
+        return 'Claim upheld'
+    require(not game['players'][receipt['seat']]['out'], 'This player has left the game.')
+    return reverse_claim(game, receipt)
